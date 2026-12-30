@@ -1,18 +1,16 @@
 import * as z from 'zod'
 import {
   externalTaskSchema,
+  tapdTaskIdSchema as tapdId,
+  tapdTaskKindSchema as kindSchema,
   type ExternalTask,
   type ExternalTaskPage,
   type ExternalTaskRef,
   type ExternalTaskResult,
-  type TapdProject
-} from './contracts/external-task-source'
-import {
-  tapdTaskIdSchema as tapdId,
-  tapdTaskKindSchema as kindSchema,
+  type TapdProject,
   type TapdTaskKind
-} from './contracts/tapd-task-ref'
-import { tapdGet } from './tapd-api'
+} from '../../shared/tapd-contracts.ts'
+import { tapdGet } from './tapd-api.ts'
 
 const WEB = 'https://www.tapd.cn/'
 const PAGE_SIZE = 30

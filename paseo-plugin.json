@@ -1,0 +1,16 @@
+{
+  "id": "tapd-my-todos",
+  "name": "TAPD 待办",
+  "description": "跨项目查看 TAPD 我的待办、工单详情（含对象 ID 与状态流转）、只读关联任务与评论。",
+  "icon": "assets/tapd.png",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.23.0"
+  },
+  "translations": {
+    "zh-CN": {
+      "name": "TAPD 待办",
+      "description": "跨项目查看 TAPD 我的待办、工单详情（含对象 ID 与状态流转）、只读关联任务与评论。"
+    }
+  }
+}

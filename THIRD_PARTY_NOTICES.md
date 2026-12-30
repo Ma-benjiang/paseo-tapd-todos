@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This plugin is simplified and adapted from [Dbraum/tapd-for-orca](https://github.com/Dbraum/tapd-for-orca) (MIT License), and bundles the following third-party dependency in `worker.mjs`:
+This Paseo plugin is adapted from [Dbraum/tapd-for-orca](https://github.com/Dbraum/tapd-for-orca) (MIT License) and uses the following third-party dependency:
 
 ## tapd-for-orca
 

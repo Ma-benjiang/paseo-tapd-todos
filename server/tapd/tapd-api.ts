@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { ExternalTaskResult } from './contracts/external-task-source'
+import type { ExternalTaskResult } from '../../shared/tapd-contracts.ts'
 
 const API = 'https://api.tapd.cn/'
 const envelopeSchema = z.object({ status: z.number(), data: z.unknown() })
@@ -24,6 +24,22 @@ function errorCode(status: number): ExternalTaskResult<never> {
   }
 }
 
+const nodeFetch = (input: URL, init: {
+  method: 'GET' | 'POST'
+  body?: URLSearchParams
+  headers: Record<string, string>
+  redirect: 'error'
+  signal: AbortSignal
+}) =>
+  (globalThis.fetch as unknown as (
+    url: URL,
+    options: typeof init
+  ) => Promise<Response>)(input, init)
+
+function timeoutSignal(ms: number): AbortSignal {
+  return (AbortSignal as unknown as { timeout(durationMs: number): AbortSignal }).timeout(ms)
+}
+
 async function tapdRequest(
   path: string,
   params: URLSearchParams,
@@ -35,12 +51,12 @@ async function tapdRequest(
     url.search = params.toString()
   }
   try {
-    const response = await fetch(url, {
+    const response = await nodeFetch(url, {
       method,
       ...(method === 'POST' ? { body: params } : {}),
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
       redirect: 'error',
-      signal: AbortSignal.timeout(12_000)
+      signal: timeoutSignal(12_000)
     })
     if (!response.ok) {
       return errorCode(response.status)

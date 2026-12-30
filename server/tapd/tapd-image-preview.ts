@@ -1,6 +1,6 @@
 import * as z from 'zod'
-import type { ExternalTaskResult } from './contracts/external-task-source'
-import { tapdGet } from './tapd-api'
+import type { ExternalTaskResult } from '../../shared/tapd-contracts.ts'
+import { tapdGet } from './tapd-api.ts'
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024
 // Keep the encoded chunk below Orca's 1 MiB response limit and padding at the end.
@@ -99,7 +99,7 @@ async function downloadTapdImage(
     // The signed URL already authorizes the download. Send the token only to the TAPD API.
     const bytes = await readImage(await fetch(url, {
       redirect: 'error',
-      signal: AbortSignal.timeout(15_000)
+      signal: (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(15_000)
     }))
     const mime = bytes && imageMime(bytes)
     return mime && bytes ? { ok: true, value: { mime, bytes } } : { ok: false, code: 'invalid' }

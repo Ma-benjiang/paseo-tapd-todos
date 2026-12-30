@@ -1,15 +1,16 @@
 import * as z from 'zod'
-import type { ExternalTask, ExternalTaskResult } from './contracts/external-task-source'
-import type { TapdTaskRef } from './contracts/tapd-task-ref'
 import type {
+  ExternalTask,
+  ExternalTaskResult,
   TapdStatusField,
   TapdStatusFieldInputKind,
   TapdStatusFieldOption,
   TapdStatusMember,
-  TapdStatusMenuData
-} from './contracts/tapd-task-status'
-import { tapdGet, tapdPost } from './tapd-api'
-import { getTapdTask, tapdTaskResource } from './tapd-task-source'
+  TapdStatusMenuData,
+  TapdTaskRef
+} from '../../shared/tapd-contracts.ts'
+import { tapdGet, tapdPost } from './tapd-api.ts'
+import { getTapdTask, tapdTaskResource } from './tapd-task-source.ts'
 
 const statusKey = z.string().trim().min(1).max(200)
 const labelsSchema = z.record(statusKey, statusKey)

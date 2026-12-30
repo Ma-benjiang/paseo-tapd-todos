@@ -1,8 +1,16 @@
 import { z } from 'zod'
-import { tapdGet } from './tapd-api'
-import { externalTaskSchema, type ExternalTaskResult, type TapdProject } from './contracts/external-task-source'
-import { tapdTaskIdSchema, tapdWorkItemKindSchema } from './contracts/tapd-task-ref'
-import { listTapdProjects, tapdOwnerFilter, tapdTaskResource } from './tapd-task-source'
+import { tapdGet } from './tapd-api.ts'
+import {
+  externalTaskSchema,
+  tapdTaskIdSchema,
+  tapdTodoListQuerySchema,
+  tapdWorkItemKindSchema,
+  type ExternalTask,
+  type ExternalTaskResult,
+  type TapdProject
+} from '../../shared/tapd-contracts.ts'
+import { formatObjectId } from '../../shared/tapd-helpers.ts'
+import { listTapdProjects, tapdOwnerFilter, tapdTaskResource } from './tapd-task-source.ts'
 
 const PAGE_SIZE = 50
 const projectIdSchema = z.union([
@@ -173,14 +181,7 @@ async function listTapdTodoPage({ projectId, kind, page }: TodoQuery, author: st
 
 const PANEL_PAGE_SIZE = 30
 const PARALLEL_REQUESTS = 8
-export const tapdTodoListQuerySchema = z.object({
-  projectId: tapdTaskIdSchema.optional(),
-  type: z.string().trim().min(1).max(200).optional(),
-  updatedYear: z.number().int().min(1970).max(9999).optional(),
-  order: z.enum(['due', 'updated']).default('due'),
-  page: z.number().int().min(1).max(10_000).default(1),
-  refresh: z.boolean().optional()
-})
+export { tapdTodoListQuerySchema }
 
 type Session = { id: string; author: string; token: string }
 type TodoPage = Extract<Awaited<ReturnType<typeof listTapdTodoPage>>, { ok: true }>
@@ -189,14 +190,48 @@ type Scan = {
   accountId: string
   items: Map<string, Todo>
   failures: Set<string>
+  failedProjects: Map<string, TapdProject>
   finished: number
   total: number | null
   loading: boolean
+  updatedAt: number | null
+  done: Promise<void>
   error?: Extract<ExternalTaskResult<never>, { ok: false }>
 }
 
 export function createTapdTodoList() {
   let current: Scan | null = null
+
+  function ensureScan(session: Session, forceRefresh = false): Scan {
+    if (!current || current.accountId !== session.id || forceRefresh) {
+      let resolveDone!: () => void
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve
+      })
+      const state: Scan = {
+        accountId: session.id,
+        items: new Map(),
+        failures: new Set(),
+        failedProjects: new Map(),
+        finished: 0,
+        total: null,
+        loading: true,
+        updatedAt: null,
+        done
+      }
+      current = state
+      void collect(state, session)
+        .catch(() => { state.error = { ok: false, code: 'unavailable' } })
+        .finally(() => {
+          state.loading = false
+          if (!state.error) {
+            state.updatedAt = Date.now()
+          }
+          resolveDone()
+        })
+    }
+    return current
+  }
 
   async function collect(state: Scan, session: Session) {
     const result = await listTapdProjects(session.author, session.token)
@@ -217,7 +252,10 @@ export function createTapdTodoList() {
         for (let page = 1; current === state; page++) {
           const result = await listTapdTodoPage({ projectId: project.id, kind, page }, session.author, session.token)
           if (current !== state) return
-          if (!result.ok || result.value.incomplete) state.failures.add(project.id)
+          if (!result.ok || result.value.incomplete) {
+            state.failures.add(project.id)
+            state.failedProjects.set(project.id, project)
+          }
           if (!result.ok) break
           for (const item of result.value.items) {
             state.items.set(`${project.id}/${kind}/${item.id}`, { ...item, project, kind })
@@ -225,6 +263,7 @@ export function createTapdTodoList() {
           if (!result.value.hasMore) break
           if (page === 10_000) {
             state.failures.add(project.id)
+            state.failedProjects.set(project.id, project)
             break
           }
         }
@@ -239,29 +278,72 @@ export function createTapdTodoList() {
     clear() {
       current = null
     },
-    read(query: z.infer<typeof tapdTodoListQuerySchema>, session: Session) {
-      if (!current || current.accountId !== session.id || query.refresh) {
-        const state: Scan = {
-          accountId: session.id,
-          items: new Map(),
-          failures: new Set(),
-          finished: 0,
-          total: null,
-          loading: true
+    async waitForScan(session: Session, timeoutMs = 6000) {
+      const state = ensureScan(session, false)
+      if (!state.loading) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        state.done,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs)
+        })
+      ])
+      if (timer !== undefined) clearTimeout(timer)
+    },
+    patchItem(projectId: string, kind: TodoKind, updated: ExternalTask): boolean {
+      const key = `${projectId}/${kind}/${updated.id}`
+      const existing = current?.items.get(key)
+      if (!existing) return false
+      current!.items.set(key, {
+        ...existing,
+        status: updated.status,
+        statusLabel: updated.statusLabel ?? existing.statusLabel,
+        priority: updated.priority ?? existing.priority,
+        modified: updated.modified || existing.modified,
+        due: normalizedDate(updated.details?.due) || existing.due
+      })
+      return true
+    },
+    findByObject(kind: TodoKind | undefined, id: string): Todo | null {
+      if (!current) return null
+      for (const item of current.items.values()) {
+        if (item.id === id && (!kind || item.kind === kind)) {
+          return item
         }
-        current = state
-        void collect(state, session)
-          .catch(() => { state.error = { ok: false, code: 'unavailable' } })
-          .finally(() => { state.loading = false })
       }
-      if (current.error) return current.error
-      const items = [...current.items.values()]
+      return null
+    },
+    read(query: z.output<typeof tapdTodoListQuerySchema>, session: Session) {
+      const state = ensureScan(session, Boolean(query.refresh))
+      if (state.error) {
+        const error = state.error
+        current = null
+        return error
+      }
+      const items = [...state.items.values()]
+      const projectCounts: Record<string, number> = {}
+      for (const item of items) {
+        projectCounts[item.project.id] = (projectCounts[item.project.id] ?? 0) + 1
+      }
       const yearPrefix = query.updatedYear === undefined ? undefined : `${query.updatedYear}-`
-      const visible = items.filter((item) =>
-        (!query.projectId || item.project.id === query.projectId) &&
-        (!query.type || item.typeLabel === query.type) &&
-        (!yearPrefix || normalizedDate(item.modified).startsWith(yearPrefix))
-      )
+      const search = query.query?.trim().toLocaleLowerCase() || ''
+      const visible = items.filter((item) => {
+        if (query.projectId && item.project.id !== query.projectId) return false
+        if (query.type && item.typeLabel !== query.type) return false
+        if (yearPrefix && !normalizedDate(item.modified).startsWith(yearPrefix)) return false
+        if (search) {
+          const objectId = formatObjectId(item.kind, item.id).toLocaleLowerCase()
+          const matches =
+            item.title.toLocaleLowerCase().includes(search) ||
+            item.id.toLocaleLowerCase().includes(search) ||
+            objectId.includes(search) ||
+            item.project.name.toLocaleLowerCase().includes(search) ||
+            item.typeLabel.toLocaleLowerCase().includes(search) ||
+            item.statusLabel.toLocaleLowerCase().includes(search)
+          if (!matches) return false
+        }
+        return true
+      })
       visible.sort((a, b) => {
         const deadline = (a.due || '9999').localeCompare(b.due || '9999')
         return (query.order === 'due' ? deadline : 0) ||
@@ -270,15 +352,24 @@ export function createTapdTodoList() {
           a.kind.localeCompare(b.kind)
       })
       const offset = (query.page - 1) * PANEL_PAGE_SIZE
+      const failedProjects = query.projectId
+        ? (() => {
+            const failed = state.failedProjects.get(query.projectId)
+            return failed ? [failed] : []
+          })()
+        : [...state.failedProjects.values()]
       return {
         ok: true as const,
         value: {
           items: visible.slice(offset, offset + PANEL_PAGE_SIZE),
           count: visible.length,
           types: [...new Set(items.map((item) => item.typeLabel))],
-          progress: { loading: current.loading, finished: current.finished, total: current.total },
-          failures: query.projectId ? Number(current.failures.has(query.projectId)) : current.failures.size,
-          hasMore: visible.length > offset + PANEL_PAGE_SIZE
+          progress: { loading: state.loading, finished: state.finished, total: state.total },
+          failures: query.projectId ? Number(state.failures.has(query.projectId)) : state.failures.size,
+          hasMore: visible.length > offset + PANEL_PAGE_SIZE,
+          updatedAt: state.updatedAt,
+          failedProjects,
+          projectCounts
         }
       }
     }

@@ -1,8 +1,11 @@
 import * as z from 'zod'
-import type { ExternalTaskResult } from './contracts/external-task-source'
-import type { TapdTaskComment, TapdTaskComments } from './contracts/tapd-task-comments'
-import type { TapdTaskRef } from './contracts/tapd-task-ref'
-import { tapdGet } from './tapd-api'
+import type {
+  ExternalTaskResult,
+  TapdTaskComment,
+  TapdTaskComments,
+  TapdTaskRef
+} from '../../shared/tapd-contracts.ts'
+import { tapdGet } from './tapd-api.ts'
 
 const PAGE_SIZE = 30
 const entryTypes = { story: 'stories', bug: 'bug', task: 'tasks' } as const
